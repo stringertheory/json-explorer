@@ -25,8 +25,9 @@ beautifulsoup4 = "^4.12.2"
 
 [tool.poetry.group.docs.dependencies]
 mkdocs = "^1.4.2"
-mkdocs-material = "^8.5.10"
-mkdocstrings = {extras = ["python"], version = "^0.19.0"}
+mkdocs-material = "^9.5"
+mkdocstrings = {version = "^1.0", extras = ["python"]}
+pymdown-extensions = ">=10,<12.2"
 
 [build-system]
 requires = ["poetry-core>=1.0.0"]
