@@ -4,7 +4,7 @@ import bs4
 import pytest
 
 from json_explorer.cli import jsonl_iterator
-from json_explorer.explore import INDEX, TripleCounter
+from json_explorer.explore import INDEX, Node, TripleCounter
 
 FIXTURE_DIR = Path(__file__).parent.resolve() / "data"
 
@@ -102,12 +102,82 @@ def test_document_tree(example1_soup):
     assert len(root.find("ul").find_all("li", recursive=False)) == 3
 
 
+def dialog_for_jmespath(soup, jmespath):
+    for h2 in soup.find_all("h2", {"class": "jmespath"}):
+        if h2.text.strip() == jmespath:
+            return h2.find_parent("dialog")
+    return None
+
+
+def render_soup(objects):
+    rendered = TripleCounter.from_objects(objects).html()
+    return bs4.BeautifulSoup(rendered, features="html.parser")
+
+
 def test_document_dialog_jmespath(example1_soup):
     for jmespath in ["refresh", "d.rows[*].id", "d.rows[*].stream"]:
-        dialog = example1_soup.find("dialog", {"id": jmespath})
-        assert dialog
+        assert dialog_for_jmespath(example1_soup, jmespath)
 
-        h2 = dialog.find("h2", {"class": "jmespath"})
-        assert h2
 
-        assert h2.text.strip() == jmespath
+def test_every_button_opens_its_own_dialog(example1_soup):
+    dialog_ids = [d["id"] for d in example1_soup.find_all("dialog")]
+    assert len(dialog_ids) == len(set(dialog_ids))
+
+    buttons = example1_soup.find("ul", {"class": "tree"}).find_all("button")
+    assert sorted(b["data-dialog"] for b in buttons) == sorted(dialog_ids)
+
+
+def test_keys_that_look_like_nested_paths_stay_distinct():
+    soup = render_soup([{"a.b": 1}, {"a": {"b": 2}}])
+
+    flat = dialog_for_jmespath(soup, '"a.b"')
+    nested = dialog_for_jmespath(soup, "a.b")
+    assert flat and nested
+    assert flat["id"] != nested["id"]
+
+
+@pytest.mark.parametrize(
+    "objects",
+    [
+        [{"<img src=x onerror=alert(1)>": 1}],
+        [{"nested": {"<img src=x onerror=alert(1)>": [1]}}],
+        [{"key": "<img src=x onerror=alert(1)>"}],
+        [{"key": "<img src=x>"}, {"key": "<b>"}],
+    ],
+)
+def test_data_cannot_inject_markup(objects):
+    soup = render_soup(objects)
+    assert soup.find("img") is None
+    assert soup.find("b") is None
+
+
+def test_key_text_is_displayed_literally():
+    key = '<it\'s & "quoted">'
+    soup = render_soup([{key: 1}])
+    tree = soup.find("ul", {"class": "tree"})
+    assert key in tree.text
+
+
+def test_tree_has_no_inline_handlers(example1_soup):
+    tree = example1_soup.find("ul", {"class": "tree"})
+    assert not tree.find_all(onclick=True)
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ((), ""),
+        (("a", "b_1"), "a.b_1"),
+        (("a", INDEX, "b"), "a[*].b"),
+        ((INDEX, INDEX), "[*][*]"),
+        (("a.b",), '"a.b"'),
+        (("a", "b-c", INDEX), 'a."b-c"[*]'),
+        (("with space",), '"with space"'),
+        (("1st",), '"1st"'),
+        (("",), '""'),
+        (('say "hi"',), '"say \\"hi\\""'),
+        (("caf\u00e9",), '"caf\u00e9"'),
+    ],
+)
+def test_jmespath_quotes_keys_when_needed(path, expected):
+    assert Node(path, "node-0").jmespath() == expected

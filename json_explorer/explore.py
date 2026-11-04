@@ -1,9 +1,12 @@
 import collections
-import html
+import json
 import pathlib
+import re
+from html import escape as html_escape
 
 INDEX = object()
 INDEX_STRING = "[*]"
+UNQUOTED_JMESPATH_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 TYPE_TRANSLATE = {
     "dict": "object",
@@ -68,6 +71,7 @@ class TripleCounter(dict):
 
             result[a] = Node(
                 a,
+                f"node-{len(result)}",
                 {
                     "count": a_count,
                     "type_counter": sub_counter,
@@ -143,9 +147,10 @@ def iter_object(d, path):
 
 
 class Node(dict):
-    def __init__(self, path, *args, **kwargs):
+    def __init__(self, path, dom_id, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.path = path
+        self.dom_id = dom_id
         self.parent = {}
         self.children = []
 
@@ -156,12 +161,12 @@ class Node(dict):
             second = raw[-(truncate_length // 2) :]
             length = len(raw) - len(first) - len(second)
             return (
-                html.escape(first)
+                html_escape(first)
                 + f'<span class="truncated" data-length="{length}"></span>'
-                + html.escape(second)
+                + html_escape(second)
             )
         else:
-            return html.escape(raw)
+            return html_escape(raw)
 
     def _counter_summary_html(self, type_, counter):
         value_or_length = "value"
@@ -232,7 +237,8 @@ class Node(dict):
                 if n_unique == 1:
                     n_chars = len(values[0][0])
                     if n_chars <= MAX_LENGTH_TO_SHOW:
-                        inside = f"{count:,}, always {values[0][0]!r}"
+                        value = self.escape(values[0][0])
+                        inside = f"{count:,}, always {value}"
                     else:
                         inside = (
                             f"{count:,}, {n_unique:,} unique"
@@ -242,7 +248,7 @@ class Node(dict):
                     combined = "".join(k for k, v in values)
                     if len(combined) <= MAX_LENGTH_TO_SHOW:
                         values_string = oxford_join(
-                            [f"{k!r}" for k, v in values]
+                            [self.escape(k) for k, v in values]
                         )
                         inside = f"{count:,}, either {values_string}"
                     else:
@@ -287,16 +293,14 @@ class Node(dict):
 
         html = "<div>"
         for type_, counter in self["value_or_length_counter"].items():
-            html += (
-                f"<h3>{TYPE_TRANSLATE[type_]} {self.format_count(counter.total())}</h3>"
-            )
+            html += f"<h3>{TYPE_TRANSLATE[type_]} {self.format_count(counter.total())}</h3>"
             html += self._counter_summary_html(type_, counter)
         html += "</div>"
         return html
 
     def details_html(self):
         html = f"""
-<dialog id="{self.jmespath()}"><form method="dialog"><h2 class="jmespath">{self.jmespath()}</h2><div>{self.summary_html()}</div><button>Close</button></form></dialog>"""
+<dialog id="{self.dom_id}"><form method="dialog"><h2 class="jmespath">{html_escape(self.jmespath())}</h2><div>{self.summary_html()}</div><button>Close</button></form></dialog>"""
         for child in self.children:
             html += child.details_html()
         return html
@@ -306,9 +310,11 @@ class Node(dict):
         for key in self.path:
             if key == INDEX:
                 parts.append(INDEX_STRING)
-            else:
+            elif UNQUOTED_JMESPATH_KEY.fullmatch(key):
                 parts.append(f".{key}")
-        return "".join(parts).lstrip(".")
+            else:
+                parts.append(f".{json.dumps(key, ensure_ascii=False)}")
+        return "".join(parts).removeprefix(".")
 
     def format_type(self):
         if "float" in self["type_counter"]:
@@ -358,10 +364,10 @@ class Node(dict):
         space = " " * 4 * (depth + 1)
         if not self.children:
             html = f"""
-{space}<li class="{item_class}"><button onclick="document.getElementById('{self.jmespath()}').showModal()">Deets</button> {self.name()} <span class="type">{self.format_type()}</span></li>"""
+{space}<li class="{item_class}"><button data-dialog="{self.dom_id}">Deets</button> {html_escape(self.name())} <span class="type">{self.format_type()}</span></li>"""
         else:
             html = f"""
-{space}<li class="{item_class}"><details class="depth-{depth}" open><summary><button onclick="document.getElementById('{self.jmespath()}').showModal()">Deets</button> {self.name()} <span class="type">{self.format_type()}</span></summary><ul>"""
+{space}<li class="{item_class}"><details class="depth-{depth}" open><summary><button data-dialog="{self.dom_id}">Deets</button> {html_escape(self.name())} <span class="type">{self.format_type()}</span></summary><ul>"""
             for child in self.children:
                 html += child.html(depth + 1)
             html += """</ul></details></li>"""
