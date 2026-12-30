@@ -19,17 +19,36 @@ def jsonl_iterator(filename):
             yield json.loads(line)
 
 
+def json_iterator(filenames):
+    """Yield one complete JSON document per file, in argument order."""
+    for filename in filenames:
+        with open(filename, "rb") as infile:
+            try:
+                document = json.load(infile)
+            except ValueError as exc:
+                msg = f"{filename}: {exc}"
+                raise ValueError(msg) from exc
+        yield document
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="visualize the structure and type of a group of JSONs",
     )
-    parser.add_argument(
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument(
         "filename",
         help="filename of a file in JSON Lines format",
         nargs="?",
-        default=None,
     )
-    parser.add_argument(
+    inputs.add_argument(
+        "--json",
+        metavar="FILE",
+        nargs="+",
+        action="extend",
+        help="read one JSON document per file",
+    )
+    inputs.add_argument(
         "--example",
         help="run with test data",
         action="store_true",
@@ -49,15 +68,17 @@ def main():
     )
     args = parser.parse_args()
 
-    filename = args.filename
-    if not args.example and not args.filename:
-        parser.error("filename is required (unless --example is given)")
-    elif args.example and args.filename:
-        parser.error("can't pass both filename and --example")
-    elif args.example:
-        filename = THIS_DIR / "example1.jsonl"
+    if args.json:
+        try:
+            counter = TripleCounter.from_objects(json_iterator(args.json))
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+    else:
+        filename = (
+            THIS_DIR / "example1.jsonl" if args.example else args.filename
+        )
+        counter = TripleCounter.from_objects(jsonl_iterator(filename))
 
-    counter = TripleCounter.from_objects(jsonl_iterator(filename))
     response_text = counter.html()
 
     if args.no_serve:

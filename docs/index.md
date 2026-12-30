@@ -24,6 +24,15 @@ per line. Then run `json-explorer` from the command line:
 json-explorer data_from_an_undocumented_API.jsonl
 ```
 
+If each response is in its own file, pass one or more files to `--json`:
+
+```
+json-explorer --json first.json second.json
+```
+
+Each file contributes one JSON value to the same report. The value can
+span multiple lines. A top-level array counts as one value.
+
 If you just want to try it out but don't have JSONs in a file, you can
 run `json-explorer --example` to see how it works with example data.
 
